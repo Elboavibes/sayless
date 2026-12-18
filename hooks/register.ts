@@ -2,9 +2,12 @@ import type { EngineInterface, Register } from 'claude-code'
 import { detectLanguage, rateArg, spokenLine, voiceFor, type Lang } from './spoken'
 
 // Keys in $.store (they survive across sessions).
-const ON = 'on' // boolean; absent = on
+const CHATS = 'chats' // Record<chat id, boolean>: the chats switched on or off by hand, oldest first
+const ALWAYS = 'always' // boolean: chats nobody switched start on; absent = off
+const WELCOMED = 'welcomed' // boolean: the first-run hint was shown
 const VOICE = 'voice' // string: an edge-tts voice; absent or empty = follow each reply's language
 const RATE = 'rate' // number: speed in percent, -50..100; absent = 0
+const MAX_CHATS = 200 // chats remembered; past it the oldest forgets its switch
 
 const SECTION_ID = 'sayless:spoken-line'
 const SECTION = [
@@ -17,9 +20,12 @@ const SECTION = [
   'Only that line is read aloud; write the rest of the reply as you normally would.',
 ].join(' ')
 
-const USAGE = 'Usage: /sayless [on | off | stop | test | voice <name> | voices [language] | speed <-50..100>]'
-const DESCRIPTION = 'Spoken summaries of each reply: on, off, stop, test, voice <name>, voices [language], speed <n>'
-const ARGUMENT_HINT = '[on|off|stop|test|voice <name>|voices [lang]|speed <n>]'
+const USAGE =
+  'Usage: /sayless [on | off | always [off] | stop | test | voice <name> | voices [language] | speed <-50..100>]'
+const DESCRIPTION =
+  'Spoken summaries in this chat: on, off, always [off], stop, test, voice <name>, voices [language], speed <n>'
+const ARGUMENT_HINT = '[on|off|always [off]|stop|test|voice <name>|voices [lang]|speed <n>]'
+const WELCOME = 'sayless is installed and silent. Type /sayless on in the chat you want to hear.'
 const FAILED = 'sayless: that did not work. Try /sayless test, or see ~/.claude/sayless/error.log.'
 const TEST_LINE = "Hi, this is sayless. From now on I'll tell you what I did, out loud."
 
@@ -42,6 +48,10 @@ export const register: Register = on => {
     await $.command.register({ name: 'sayless', description: DESCRIPTION, argumentHint: ARGUMENT_HINT, immediate: true })
     await $.command.register({ name: 'voce', description: DESCRIPTION, argumentHint: ARGUMENT_HINT, immediate: true })
     await showStatus($)
+    if (e.isInteractive && (await $.store.get(WELCOMED)) !== true) {
+      $.ui.toast(WELCOME)
+      await $.store.set(WELCOMED, true)
+    }
     return started
   })
 
@@ -73,11 +83,16 @@ async function command($: EngineInterface, args: string): Promise<{ text: string
   const arg = rest.join(' ').trim()
   switch (action.toLowerCase()) {
     case '':
-      return setOn($, !(await isOn($)))
+      return setChat($, !(await isOn($)))
     case 'on':
-      return setOn($, true)
+      return setChat($, true)
     case 'off':
-      return setOn($, false)
+      return setChat($, false)
+    case 'always':
+    case 'sempre':
+      if (arg === '' || arg.toLowerCase() === 'on') return setAlways($, true)
+      if (arg.toLowerCase() === 'off') return setAlways($, false)
+      return { text: USAGE }
     case 'stop':
       await stop($)
       return { text: 'Stopped.' }
@@ -120,20 +135,49 @@ async function command($: EngineInterface, args: string): Promise<{ text: string
   }
 }
 
-async function setOn($: EngineInterface, on: boolean): Promise<{ text: string }> {
-  await $.store.set(ON, on)
+/** Switches sayless on or off in this chat only. */
+async function setChat($: EngineInterface, on: boolean): Promise<{ text: string }> {
+  const id = await $.session.id()
+  const chats = await readChats($)
+  delete chats[id]
+  chats[id] = on // last = newest
+  const ids = Object.keys(chats)
+  for (const old of ids.slice(0, Math.max(0, ids.length - MAX_CHATS))) delete chats[old]
+  await $.store.set(CHATS, chats)
   if (!on) await stop($)
   await showStatus($)
   return {
     text: on
-      ? 'sayless is on: each reply ends with a short spoken summary. /sayless stop interrupts it, /sayless off turns it off.'
-      : 'sayless is off. /sayless turns it back on.',
+      ? 'sayless is on in this chat: each reply ends with a short spoken summary. Other chats are not affected. /sayless off turns it off here.'
+      : 'sayless is off in this chat. /sayless on turns it back on here.',
   }
 }
 
+/** Whether chats nobody switched by hand start on. */
+async function setAlways($: EngineInterface, always: boolean): Promise<{ text: string }> {
+  await $.store.set(ALWAYS, always)
+  await showStatus($)
+  return {
+    text: always
+      ? 'sayless now starts on in every new chat. /sayless off silences one chat; /sayless always off goes back to switching it on chat by chat.'
+      : 'New chats start silent again: type /sayless on in the chat you want to hear. Chats you already switched keep their setting.',
+  }
+}
+
+/** On in this chat: its own switch if someone flipped it, otherwise the always setting. */
 async function isOn($: EngineInterface): Promise<boolean> {
-  const v = await $.store.get(ON)
-  return v === undefined ? true : v === true
+  const own = (await readChats($))[await $.session.id()]
+  if (own !== undefined) return own
+  return (await $.store.get(ALWAYS)) === true
+}
+
+async function readChats($: EngineInterface): Promise<Record<string, boolean>> {
+  const v = await $.store.get(CHATS)
+  const chats: Record<string, boolean> = {}
+  if (v !== null && typeof v === 'object' && !Array.isArray(v)) {
+    for (const [id, on] of Object.entries(v)) if (typeof on === 'boolean') chats[id] = on
+  }
+  return chats
 }
 
 async function chosenVoice($: EngineInterface): Promise<string> {

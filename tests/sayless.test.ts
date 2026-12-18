@@ -1,4 +1,5 @@
 import type { On } from 'claude-code'
+import type { Engine as Eng } from 'claude-code/testing'
 import { describe, expect, mock, test } from 'claude-code/testing'
 import { clean, looksLikeCode } from '../hooks/clean'
 import { detectLanguage, rateArg, spokenLine, voiceFor } from '../hooks/spoken'
@@ -93,19 +94,31 @@ const KEYBOARD = { origin: { kind: 'composer' }, presentation: { isFullscreen: f
 
 type Run = { argv: readonly string[]; env: Readonly<Record<string, string>> }
 
-/** Stands for the engine beneath the mod: records every process the mod runs. */
-function engine(on: On): Run[] {
+/** Which chat the engine says it is: a test switches `chat.id` to stand for another chat. */
+type Chat = { id: string }
+
+type Engine = { runs: Run[]; toasts: string[]; chat: Chat }
+
+/** Stands for the engine beneath the mod: records every process the mod runs and every toast. */
+function engine(on: On, chat: Chat = { id: 'chat-A' }): Engine {
   mock.store(on)
   const runs: Run[] = []
+  const toasts: string[] = []
   on('process.run', async (_$, e) => {
     runs.push({ argv: e.argv, env: e.init?.env ?? {} })
     return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
+  on('session.id', async () => ({ value: chat.id }))
+  on('session.start', async (_$, e) => ({ cwd: e.cwd }))
+  on('command.register', async (_$, e) => ({ value: { command: e.name } }))
   on('turn.complete', async () => ({ text: '' }))
   on('ui.status', async () => ({ value: undefined }))
-  on('ui.toast', async () => ({ value: undefined }))
+  on('ui.toast', async (_$, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
   on('prompt.compose', async () => ({ sections: [{ id: 'base', text: 'base', scope: 'shared' as const }] }))
-  return runs
+  return { runs, toasts, chat }
 }
 
 /** The runs of speak.sh that say something. */
@@ -126,9 +139,12 @@ const COMPOSE = {
 
 const REPLY = 'Fatto.\n\n🔊 Ho sistemato il bottone del login.'
 
+const START = { cwd: '/tmp/progetto', surface: 'terminal', isInteractive: true } as const
+
 describe('turn.complete', () => {
   test('dice la riga 🔊 con la voce della sua lingua', async ($, on) => {
-    const runs = engine(on)
+    const { runs } = engine(on)
+    await $.command.run({ command: 'sayless', args: 'on', ...KEYBOARD })
     await $.turn.complete(turn(REPLY))
     const said = spoken(runs)
     expect(said.length).toBe(1)
@@ -138,21 +154,24 @@ describe('turn.complete', () => {
   })
 
   test('i subagent e i turni interrotti non parlano', async ($, on) => {
-    const runs = engine(on)
+    const { runs } = engine(on)
+    await $.command.run({ command: 'sayless', args: 'on', ...KEYBOARD })
     await $.turn.complete(turn(REPLY, { agentId: 'a1' }))
     await $.turn.complete(turn(REPLY, { reason: 'aborted', isAborted: true }))
     expect(spoken(runs).length).toBe(0)
   })
 
   test('spenta non parla', async ($, on) => {
-    const runs = engine(on)
+    const { runs } = engine(on)
+    await $.command.run({ command: 'sayless', args: 'on', ...KEYBOARD })
     await $.command.run({ command: 'sayless', args: 'off', ...KEYBOARD })
     await $.turn.complete(turn(REPLY))
     expect(spoken(runs).length).toBe(0)
   })
 
   test('voce e velocità scelte a mano', async ($, on) => {
-    const runs = engine(on)
+    const { runs } = engine(on)
+    await $.command.run({ command: 'sayless', args: 'on', ...KEYBOARD })
     await $.command.run({ command: 'sayless', args: 'voice en-US-AndrewNeural', ...KEYBOARD })
     await $.command.run({ command: 'sayless', args: 'speed 20', ...KEYBOARD })
     runs.length = 0
@@ -171,7 +190,8 @@ describe('/sayless', () => {
   })
 
   test('/voce off funziona come /sayless off, il comando nudo riaccende', async ($, on) => {
-    const runs = engine(on)
+    const { runs } = engine(on)
+    await $.command.run({ command: 'voce', args: 'on', ...KEYBOARD })
     const off = await $.command.run({ command: 'voce', args: 'off', ...KEYBOARD })
     expect(off.text).toContain('off')
     await $.turn.complete(turn(REPLY))
@@ -192,6 +212,7 @@ describe('/sayless', () => {
 describe('prompt.compose', () => {
   test('accesa: aggiunge per ultima la sezione della riga 🔊', async ($, on) => {
     engine(on)
+    await $.command.run({ command: 'sayless', args: 'on', ...KEYBOARD })
     const r = await $.prompt.compose(COMPOSE)
     const last = r.sections[r.sections.length - 1]
     expect(last?.id).toBe('sayless:spoken-line')
@@ -204,5 +225,113 @@ describe('prompt.compose', () => {
     await $.command.run({ command: 'sayless', args: 'off', ...KEYBOARD })
     const r = await $.prompt.compose(COMPOSE)
     expect(r.sections.some(s => s.id === 'sayless:spoken-line')).toBe(false)
+  })
+})
+
+const hasSection = async ($: Eng): Promise<boolean> =>
+  (await $.prompt.compose(COMPOSE)).sections.some(s => s.id === 'sayless:spoken-line')
+
+describe('una chat alla volta', () => {
+  test('appena installata è muta: niente voce e niente sezione 🔊', async ($, on) => {
+    const { runs } = engine(on)
+    await $.turn.complete(turn(REPLY))
+    expect(spoken(runs).length).toBe(0)
+    expect(await hasSection($)).toBe(false)
+  })
+
+  test('/sayless on accende solo la chat dove lo scrivi', async ($, on) => {
+    const { runs, chat } = engine(on)
+    const r = await $.command.run({ command: 'sayless', args: 'on', ...KEYBOARD })
+    expect(r.text).toContain('this chat')
+    await $.turn.complete(turn(REPLY))
+    expect(spoken(runs).length).toBe(1)
+    expect(await hasSection($)).toBe(true)
+
+    chat.id = 'chat-B'
+    await $.turn.complete(turn(REPLY))
+    expect(spoken(runs).length).toBe(1)
+    expect(await hasSection($)).toBe(false)
+
+    chat.id = 'chat-A'
+    await $.turn.complete(turn(REPLY))
+    expect(spoken(runs).length).toBe(2)
+  })
+
+  test('/sayless off in una chat non spegne le altre', async ($, on) => {
+    const { runs, chat } = engine(on)
+    await $.command.run({ command: 'sayless', args: 'on', ...KEYBOARD })
+    chat.id = 'chat-B'
+    await $.command.run({ command: 'sayless', args: 'on', ...KEYBOARD })
+    await $.command.run({ command: 'sayless', args: 'off', ...KEYBOARD })
+    await $.turn.complete(turn(REPLY))
+    expect(spoken(runs).length).toBe(0)
+    chat.id = 'chat-A'
+    await $.turn.complete(turn(REPLY))
+    expect(spoken(runs).length).toBe(1)
+  })
+
+  test('/sayless nudo alterna solo la chat corrente', async ($, on) => {
+    const { chat } = engine(on)
+    await $.command.run({ command: 'sayless', args: '', ...KEYBOARD })
+    expect(await hasSection($)).toBe(true)
+    chat.id = 'chat-B'
+    expect(await hasSection($)).toBe(false)
+    await $.command.run({ command: 'sayless', args: '', ...KEYBOARD })
+    expect(await hasSection($)).toBe(true)
+    await $.command.run({ command: 'sayless', args: '', ...KEYBOARD })
+    expect(await hasSection($)).toBe(false)
+    chat.id = 'chat-A'
+    expect(await hasSection($)).toBe(true)
+  })
+
+  test('/sayless always: le chat nuove partono accese; off ne zittisce una; always off torna a mano', async ($, on) => {
+    const { runs, chat } = engine(on)
+    const r = await $.command.run({ command: 'sayless', args: 'always', ...KEYBOARD })
+    expect(r.text).toContain('every new chat')
+    chat.id = 'chat-B'
+    await $.turn.complete(turn(REPLY))
+    expect(spoken(runs).length).toBe(1)
+
+    await $.command.run({ command: 'sayless', args: 'off', ...KEYBOARD })
+    await $.turn.complete(turn(REPLY))
+    expect(spoken(runs).length).toBe(1)
+
+    chat.id = 'chat-A'
+    await $.command.run({ command: 'sayless', args: 'on', ...KEYBOARD })
+    await $.command.run({ command: 'sayless', args: 'always off', ...KEYBOARD })
+    chat.id = 'chat-C'
+    expect(await hasSection($)).toBe(false)
+    chat.id = 'chat-A'
+    expect(await hasSection($)).toBe(true)
+  })
+
+  test('/voce sempre è lo stesso di /sayless always', async ($, on) => {
+    const { chat } = engine(on)
+    await $.command.run({ command: 'voce', args: 'sempre', ...KEYBOARD })
+    chat.id = 'chat-Z'
+    expect(await hasSection($)).toBe(true)
+  })
+
+  test('la prima volta in assoluto spiega come accenderla, poi mai più', async ($, on) => {
+    const { toasts } = engine(on)
+    await $.session.start(START)
+    expect(toasts.length).toBe(1)
+    expect(toasts[0]).toContain('/sayless on')
+    await $.session.start(START)
+    expect(toasts.length).toBe(1)
+  })
+
+  test('ricorda al massimo 200 chat: la più vecchia torna muta', async ($, on) => {
+    const { chat } = engine(on)
+    for (let i = 0; i <= 200; i++) {
+      chat.id = `chat-${i}`
+      await $.command.run({ command: 'sayless', args: 'on', ...KEYBOARD })
+    }
+    chat.id = 'chat-0'
+    expect(await hasSection($)).toBe(false)
+    chat.id = 'chat-1'
+    expect(await hasSection($)).toBe(true)
+    chat.id = 'chat-200'
+    expect(await hasSection($)).toBe(true)
   })
 })

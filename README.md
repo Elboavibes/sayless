@@ -7,7 +7,8 @@ loud, in two or three plain sentences: no file names, no code, no jargon. Made f
 
 ## What you hear
 
-At the end of every reply Claude adds one line, like:
+sayless starts silent. Type `/sayless on` in the chat you want to hear: only that chat speaks, so ten
+open chats never talk over each other. From then on, at the end of every reply Claude adds one line, like:
 
 > 🔊 I fixed the login button: before, nothing happened when you pressed it; now it takes you to the right page.
 
@@ -39,7 +40,8 @@ At the prompt of a Claude Code session in the terminal:
 /plugin install sayless --marketplace Elboavibes/sayless
 ```
 
-Answer `y` to add the marketplace, then pick a scope (*user* makes it work in every session).
+Answer `y` to add the marketplace, then pick a scope (*user* makes it available in every session).
+Installed, it stays silent until you type `/sayless on` in a chat.
 
 From a shell:
 
@@ -58,19 +60,27 @@ Claude's system prompt and reads the end of each reply (see *How it works* below
 
 | Command | What it does |
 | --- | --- |
-| `/sayless` | turns it on or off (it starts on) |
-| `/sayless on` / `/sayless off` | the same, explicitly |
+| `/sayless on` | turns it on in this chat only (every chat starts silent) |
+| `/sayless off` | turns it off in this chat only |
+| `/sayless` | switches this chat on or off |
+| `/sayless always` | every new chat starts on; `/sayless off` still silences one chat |
+| `/sayless always off` | back to the start: new chats are silent until you turn them on |
 | `/sayless stop` | stops the line being read |
 | `/sayless test` | says a test line |
 | `/sayless voices [language]` | lists the voices of a language: `it`, `en`, `es`, `en-GB`… |
 | `/sayless voice <name>` | always uses one voice, e.g. `/sayless voice en-US-AndrewNeural`; with no name, back to automatic |
 | `/sayless speed <n>` | speed in percent, from -50 to 100; with no number, back to normal |
 
-`/voce` works too. While sayless is on, the status line shows `🔊 sayless`.
+`/voce` works too. In a chat where sayless is on, the status line shows `🔊 sayless`.
+
+Each chat remembers its own switch, even when it is closed and reopened. The voice and the speed are
+the same for every chat.
+
+To remove sayless: `/plugin uninstall sayless`.
 
 ## How it works
 
-- While it is on, sayless adds a short instruction to Claude's system prompt: end each reply with a
+- In a chat where it is on, sayless adds a short instruction to Claude's system prompt: end each reply with a
   🔊 line, in plain words, at most 60 words, in the language you write in.
 - When a reply ends, sayless takes its last 🔊 line (or, if Claude forgot it, the first sentences of
   the reply, without code) and runs `scripts/speak.sh` in the background: edge-tts makes the audio,
