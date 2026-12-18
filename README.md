@@ -1,4 +1,4 @@
-# sayless
+# 🗣️ sayless
 
 **Claude Code, out loud, in plain words. No code. Say less.**
 
