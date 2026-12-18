@@ -1,0 +1,14 @@
+{
+  "name": "sayless",
+  "description": "sayless: Claude Code tells you what it did, out loud, in plain words.",
+  "owner": {
+    "name": "elboavibes",
+    "url": "https://github.com/Elboavibes"
+  },
+  "plugins": [
+    {
+      "name": "sayless",
+      "source": "./"
+    }
+  ]
+}

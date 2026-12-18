@@ -1,0 +1,25 @@
+{
+  "name": "sayless",
+  "version": "0.2.0",
+  "description": "Claude Code tells you what it did, out loud, in plain words. Free natural voices, no code read aloud.",
+  "author": {
+    "name": "elboavibes",
+    "url": "https://github.com/Elboavibes"
+  },
+  "homepage": "https://github.com/Elboavibes/sayless",
+  "repository": "https://github.com/Elboavibes/sayless",
+  "license": "MIT",
+  "keywords": [
+    "voice",
+    "tts",
+    "vibe-coding",
+    "accessibility"
+  ],
+  "network": {
+    "hosts": [
+      "speech.platform.bing.com",
+      "pypi.org",
+      "files.pythonhosted.org"
+    ]
+  }
+}
