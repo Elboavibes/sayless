@@ -50,6 +50,10 @@ claude plugin install sayless --marketplace Elboavibes/sayless
 In the desktop app, where `/plugin` is not available: click **+** next to the prompt box, then
 **Plugins**, **Add marketplace** with `Elboavibes/sayless`, then **Add plugin**.
 
+Claude Code may warn that a hook "may approve or rewrite every tool call". It shows that warning
+when it can't check what a plugin's code does. sayless never touches tool calls: it adds one instruction to
+Claude's system prompt and reads the end of each reply (see *How it works* below).
+
 ## Commands
 
 | Command | What it does |
