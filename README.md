@@ -28,6 +28,9 @@ the rest.
 
   Without uv, or without internet, sayless falls back to the Mac's own voice.
 
+You don't need any dictation app: type as usual, or talk with `/voice`, Mac Dictation, Handy or
+Wispr Flow.
+
 ## Install
 
 At the prompt of a Claude Code session in the terminal:
